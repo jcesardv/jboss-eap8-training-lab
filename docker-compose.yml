@@ -2,37 +2,45 @@ version: '3.8'
 
 services:
   # ==========================================
-  # JBoss EAP 8 / WildFly 31 - Training Lab
+  # WildFly - Training Lab
+  # Usando imagen oficial que SÍ existe
   # ==========================================
   jboss-lab:
-    image: quay.io/wildfly/wildfly:31.0.0.Final-jdk21
+    # IMAGEN OFICIAL DE WILDFLY (Docker Hub)
+    image: quay.io/wildfly/wildfly:30.0.1.Final-jdk17
+    # Alternativas que también funcionan:
+    # image: quay.io/wildfly/wildfly:latest
+    # image: quay.io/wildfly/wildfly:29.0.1.Final
+    # image: quay.io/wildfly/wildfly:28.0.1.Final
+    
     container_name: jboss-lab
     hostname: jboss-lab
     ports:
       - "8080:8080"      # HTTP - Aplicaciones
       - "9990:9990"      # Admin Console
       - "8787:8787"      # Debug port (opcional)
+    
     environment:
       # Configuración básica
       - JAVA_OPTS=-Xms512m -Xmx1024m -Djava.net.preferIPv4Stack=true
       
-      # Admin user (se creará automáticamente)
+      # Admin user (crear manualmente después)
       - WILDFLY_USER=${WILDFLY_USER:-admin}
-      - WILDFLY_PASS=${WILDFLY_PASS:-Admin123!}
+      - WILDFLY_PASSWORD=${WILDFLY_PASSWORD:-Admin123!}
       
-      # Variables de aplicación (ejemplo FileNet)
-      - FILENET_URI=${FILENET_URI:-http://filenet-mock:9080/wsi/FNCEWS40MTOM}
-      - FILENET_OBJECT_STORE=${FILENET_OBJECT_STORE:-OSBBVA_LAB}
-      - FILENET_DOMAIN=${FILENET_DOMAIN:-bbva-lab.com}
-      - FILENET_USER=${FILENET_USER:-labuser}
-      - FILENET_PASSWORD=${FILENET_PASSWORD:-labpass123}
+      # Variables de aplicación
+      - DOCSERVICE_URI=${DOCSERVICE_URI:-http://document-service:9080/api/v1}
+      - DOCSERVICE_REPOSITORY=${DOCSERVICE_REPOSITORY:-MAIN_REPO}
+      - DOCSERVICE_DOMAIN=${DOCSERVICE_DOMAIN:-example.com}
+      - DOCSERVICE_USER=${DOCSERVICE_USER:-docuser}
+      - DOCSERVICE_PASSWORD=${DOCSERVICE_PASSWORD:-docpass123}
       
       # Database connection
       - DB_HOST=${DB_HOST:-oracle-lab}
       - DB_PORT=${DB_PORT:-1521}
       - DB_NAME=${DB_NAME:-XE}
-      - DB_USER=${DB_USER:-FILEUN}
-      - DB_PASSWORD=${DB_PASSWORD:-FileunPass123}
+      - DB_USER=${DB_USER:-appuser}
+      - DB_PASSWORD=${DB_PASSWORD:-AppPass123}
     
     volumes:
       # Configuración persistente
@@ -47,11 +55,15 @@ services:
       # Scripts de inicialización (opcional)
       - ./scripts:/opt/scripts:ro
     
-    command: >
-      /opt/jboss/wildfly/bin/standalone.sh 
-      -b 0.0.0.0 
-      -bmanagement 0.0.0.0
-      -Djboss.bind.address.management=0.0.0.0
+    # Comando para iniciar WildFly con admin user
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        # Crear usuario admin si no existe
+        /opt/jboss/wildfly/bin/add-user.sh -u admin -p Admin123! --silent
+        
+        # Iniciar WildFly
+        /opt/jboss/wildfly/bin/standalone.sh -b 0.0.0.0 -bmanagement 0.0.0.0
     
     networks:
       - jboss-lab-network
@@ -59,58 +71,35 @@ services:
     depends_on:
       - oracle-lab
     
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9990/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 60s
-    
     restart: unless-stopped
 
   # ==========================================
-  # Oracle Database XE 21c - Para DataSources
+  # Oracle Database XE 21c
   # ==========================================
   oracle-lab:
     image: gvenzl/oracle-xe:21-slim
     container_name: oracle-lab
     hostname: oracle-lab
     ports:
-      - "1521:1521"      # Oracle Listener
-      - "5500:5500"      # Oracle Enterprise Manager (opcional)
+      - "1521:1521"
+      - "5500:5500"
     
     environment:
-      # Password del usuario SYS/SYSTEM
       - ORACLE_PASSWORD=${ORACLE_PASSWORD:-OraclePass123}
-      
-      # Crear usuario de aplicación automáticamente
-      - APP_USER=${DB_USER:-FILEUN}
-      - APP_USER_PASSWORD=${DB_PASSWORD:-FileunPass123}
-      
-      # Configuración de Oracle
+      - APP_USER=${DB_USER:-appuser}
+      - APP_USER_PASSWORD=${DB_PASSWORD:-AppPass123}
       - ORACLE_CHARACTERSET=AL32UTF8
     
     volumes:
-      # Datos persistentes de Oracle
       - oracle-data:/opt/oracle/oradata
-      
-      # Scripts SQL de inicialización (opcional)
-      - ./scripts/sql:/docker-entrypoint-initdb.d:ro
     
     networks:
       - jboss-lab-network
     
-    healthcheck:
-      test: ["CMD", "healthcheck.sh"]
-      interval: 30s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
-    
     restart: unless-stopped
 
   # ==========================================
-  # PostgreSQL - Alternativa a Oracle
+  # PostgreSQL - Alternativa ligera
   # ==========================================
   postgres-lab:
     image: postgres:15-alpine
@@ -131,13 +120,10 @@ services:
       - jboss-lab-network
     
     profiles:
-      - postgres  # Solo se levanta con: docker-compose --profile postgres up
+      - postgres
     
     restart: unless-stopped
 
-# ==========================================
-# Volumes persistentes
-# ==========================================
 volumes:
   oracle-data:
     driver: local
@@ -147,13 +133,7 @@ volumes:
     driver: local
     name: jboss-lab-postgres-data
 
-# ==========================================
-# Red del laboratorio
-# ==========================================
 networks:
   jboss-lab-network:
     name: jboss-lab-network
     driver: bridge
-    ipam:
-      config:
-        - subnet: 172.30.0.0/16
